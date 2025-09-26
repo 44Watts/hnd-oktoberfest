@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Red Hornet Oktoberfest Snake</title>
+  <style>
+    :root{
+      --sky: #87CEEB;
+      --white: #ffffff;
+      --red: #e41919;
+      --shadow: rgba(0,0,0,.15);
+    }
+    *{box-sizing:border-box}
+    html, body { height: 100%; margin: 0; }
+    body {
+      background: url('https://upload.wikimedia.org/wikipedia/commons/3/38/Oktoberfest_-_Munich_-_2008.jpg') center/cover no-repeat fixed;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      color: #073b4c;
+    }
+    header{ text-align:center; padding: 10px 12px; backdrop-filter: blur(3px); background: rgba(255,255,255,.7); box-shadow: 0 2px 10px var(--shadow);}    
+    header h1{ margin: 0; font-size: clamp(18px, 3.5vw, 28px); }
+    header .sub{ font-size: 12px; opacity:.8 }
+    .wrap{ display:flex; justify-content:center; align-items:center; padding: 8px; }
+    #gameContainer{ position: relative; width: min(90vw, 420px); aspect-ratio: 1/1; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 30px var(--shadow); background: rgba(255,255,255,.6); backdrop-filter: blur(2px); touch-action: none;}
+    canvas{ width: 100%; height: 100%; display:block; }
+    .hud{ position:absolute; inset: 8px auto auto 8px; z-index:2; display:flex; gap:10px; align-items:center; flex-wrap:wrap;}
+    .badge{ background: rgba(255,255,255,.85); border-radius: 999px; padding: 6px 10px; font-weight: 700; box-shadow: 0 2px 8px var(--shadow); }
+    .centerMsg{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; flex-direction:column; text-align:center; gap:8px; padding: 10px; z-index:3; pointer-events:auto; cursor: pointer;} 
+    .title{ font-size: clamp(22px, 4vw, 32px); font-weight: 900; text-shadow: 0 2px 0 rgba(255,255,255,.9), 0 6px 14px rgba(0,0,0,.25);}
+    .hint{ font-size: 12px; opacity:.85; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Red Hornet: Oktoberfest Snake</h1>
+    <div class="sub">Collect beer steins, grow a trail of red balloons. Swipe or use the big buttons!</div>
+  </header>
+
+  <div class="wrap">
+    <div id="gameContainer">
+      <div class="hud">
+        <div class="badge">Score: <span id="score">0</span></div>
+        <div class="badge">Best: <span id="best">0</span></div>
+        <div class="badge">Speed: <span id="speed">1.00x</span></div>
+      </div>
+      <canvas id="game" width="360" height="360"></canvas>
+      <div class="centerMsg" id="centerMsg">
+        <div class="title">🍺 Willkommen! 🍻</div>
+        <div>Tap here, swipe, or tap the arrows to start.</div>
+        <div class="hint">Avoid the walls & your balloons!</div>
+      </div>
+    </div>
+  </div>
+
+  <section class="controls" aria-label="Controls" style="padding:10px;display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:center;max-width:520px;margin:0 auto;">
+    <div class="dpad" style="display:grid;grid-template-columns:repeat(3,60px);grid-template-rows:repeat(3,60px);gap:8px;justify-content:center;margin:0 auto;touch-action:manipulation;user-select:none;">
+      <span></span>
+      <button id="btnUp">▲</button>
+      <span></span>
+      <button id="btnLeft">◀</button>
+      <span></span>
+      <button id="btnRight">▶</button>
+      <span></span>
+      <button id="btnDown">▼</button>
+      <span></span>
+    </div>
+    <div class="utility" style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
+      <button id="btnRestart">Restart</button>
+      <button id="btnPause">Pause</button>
+    </div>
+  </section>
+
+  <script>
+  const CELL=24,GRID=15,BASE_TICK=120,SPEEDUP=0.98; 
+  let snake=[],dir={x:1,y:0},nextDir={x:1,y:0},food={x:0,y:0},grow=0,tick=BASE_TICK,running=false,loopId=null,score=0,best=parseInt(localStorage.getItem('hornet_best')||'0',10)||0;
+  const canvas=document.getElementById('game'),ctx=canvas.getContext('2d'),centerMsg=document.getElementById('centerMsg'),scoreEl=document.getElementById('score'),bestEl=document.getElementById('best'),speedEl=document.getElementById('speed');
+
+  // Load hornet sprite
+  const hornetImg = new Image();
+  hornetImg.src = 'red_hornet_sprite.png';
+  let hornetReady = false;
+  hornetImg.onload = () => { hornetReady = true; };
+
+  function reset(){ snake=[];const cx=Math.floor(GRID/2),cy=Math.floor(GRID/2);for(let i=0;i<4;i++)snake.push({x:cx-i,y:cy});dir={x:1,y:0};nextDir={x:1,y:0};food=spawnFood();grow=0;tick=BASE_TICK;score=0;updateHUD();running=false;centerMsg.style.display='flex'; }
+  function spawnFood(){ while(true){const f={x:Math.floor(Math.random()*GRID),y:Math.floor(Math.random()*GRID)};if(!snake.some(s=>s.x===f.x&&s.y===f.y))return f;} }
+  function start(){ if(running)return; running=true; centerMsg.style.display='none'; gameLoop(); }
+  function gameLoop(){ loopId=setTimeout(()=>{ step(); draw(); if(running)gameLoop(); },tick); }
+  function step(){ if((nextDir.x!==-dir.x)||(nextDir.y!==-dir.y))dir=nextDir;const head={x:snake[0].x+dir.x,y:snake[0].y+dir.y};if(head.x<0||head.y<0||head.x>=GRID||head.y>=GRID)return gameOver();if(snake.some((s,i)=>i>0&&s.x===head.x&&s.y===head.y))return gameOver();snake.unshift(head);if(head.x===food.x&&head.y===food.y){score++;grow++;tick=Math.max(60,tick*SPEEDUP);food=spawnFood();updateHUD();}if(grow>0)grow--;else snake.pop(); }
+  function gameOver(){ running=false; clearTimeout(loopId); best=Math.max(best||0,score); localStorage.setItem('hornet_best',best); centerMsg.innerHTML=`<div class="title">Game Over!</div><div>Score: ${score} · Best: ${best}</div><div class="hint">Tap to restart</div>`; centerMsg.style.display='flex'; updateHUD(); }
+  function updateHUD(){ scoreEl.textContent=score; bestEl.textContent=best||0; speedEl.textContent=`${(BASE_TICK/tick).toFixed(2)}x`; }
+
+  function draw(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    for(let r=0;r<GRID;r++){
+      for(let c=0;c<GRID;c++){
+        ctx.fillStyle=(r+c)%2===0?'#87CEEB':'#fff';
+        ctx.fillRect(c*CELL,r*CELL,CELL,CELL);
+      }
+    }
+    drawBeerStein(food.x,food.y);
+    snake.forEach((s,i)=>{
+      if(i===0) drawHornetSprite(s.x,s.y,dir);
+      else drawBalloon(s.x,s.y);
+    });
+  }
+
+  function drawBeerStein(gx,gy){
+    const x=gx*CELL,y=gy*CELL,w=CELL,h=CELL;
+    ctx.save();ctx.translate(x,y);
+    ctx.fillStyle='#fbd38d';ctx.strokeStyle='#915b2a';ctx.lineWidth=2;
+    ctx.fillRect(4,6,w-14,h-10);
+    ctx.strokeRect(4,6,w-14,h-10);
+    ctx.beginPath();ctx.strokeStyle='#c7a27a';ctx.lineWidth=3;
+    ctx.arc(w-10,h/2,6,-Math.PI/2,Math.PI/2);
+    ctx.stroke();
+    ctx.fillStyle='#fff';for(let i=0;i<3;i++){ctx.beginPath();ctx.arc(6+i*8,6,5,Math.PI,2*Math.PI);ctx.fill();}
+    ctx.restore();
+  }
+
+  function drawBalloon(gx,gy){
+    const x=gx*CELL+CELL/2,y=gy*CELL+CELL/2;
+    ctx.save();ctx.fillStyle='#e41919';ctx.beginPath();ctx.ellipse(x,y-2,CELL*0.36,CELL*0.44,0,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.moveTo(x,y+6);ctx.lineTo(x,y+12);ctx.strokeStyle='#8b0000';ctx.lineWidth=1.5;ctx.stroke();ctx.restore();
+  }
+
+  function drawHornetSprite(gx,gy,dir){
+    const px=gx*CELL,py=gy*CELL,cx=px+CELL/2,cy=py+CELL/2;
+    const angle=dir.x===1?0:dir.x===-1?Math.PI:dir.y===1?Math.PI/2:-Math.PI/2;
+    ctx.save();
+    ctx.translate(cx,cy);ctx.rotate(angle);ctx.translate(-cx,-cy);
+    if(hornetReady){
+      ctx.drawImage(hornetImg, px, py, CELL, CELL);
+    } else {
+      // fallback vector hornet
+      ctx.fillStyle='#e41919';ctx.beginPath();ctx.arc(cx,cy,CELL/2,0,Math.PI*2);ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Input
+  document.getElementById('btnUp').addEventListener('click',()=>{nextDir={x:0,y:-1};start();});
+  document.getElementById('btnDown').addEventListener('click',()=>{nextDir={x:0,y:1};start();});
+  document.getElementById('btnLeft').addEventListener('click',()=>{nextDir={x:-1,y:0};start();});
+  document.getElementById('btnRight').addEventListener('click',()=>{nextDir={x:1,y:0};start();});
+  document.getElementById('btnRestart').addEventListener('click',()=>{reset();draw();});
+  document.getElementById('btnPause').addEventListener('click',()=>{running=!running;if(running)gameLoop();});
+  centerMsg.addEventListener('click',()=>{start();});
+
+  // Swipe controls
+  let touchStartX=null,touchStartY=null;
+  canvas.addEventListener('touchstart',e=>{const t=e.touches[0];touchStartX=t.clientX;touchStartY=t.clientY;});
+  canvas.addEventListener('touchend',e=>{const t=e.changedTouches[0];const dx=t.clientX-touchStartX,dy=t.clientY-touchStartY;if(Math.abs(dx)>Math.abs(dy)){if(dx>30)nextDir={x:1,y:0};else if(dx<-30)nextDir={x:-1,y:0};}else{if(dy>30)nextDir={x:0,y:1};else if(dy<-30)nextDir={x:0,y:-1};}start();});
+
+  // Keyboard controls (desktop): Arrow keys + WASD + Space to pause
+  function togglePause(){
+    if(!running){ start(); return; }
+    running=false; clearTimeout(loopId);
+    centerMsg.innerHTML = `<div class=\"title\">Paused ⏸️</div><div class=\"hint\">Press Space or any arrow/WASD to resume</div>`;
+    centerMsg.style.display='flex';
+  }
+  window.addEventListener('keydown', (e)=>{
+    const k = e.key.toLowerCase();
+    if(['arrowup','w'].includes(k)){ e.preventDefault(); nextDir={x:0,y:-1}; start(); }
+    else if(['arrowdown','s'].includes(k)){ e.preventDefault(); nextDir={x:0,y:1}; start(); }
+    else if(['arrowleft','a'].includes(k)){ e.preventDefault(); nextDir={x:-1,y:0}; start(); }
+    else if(['arrowright','d'].includes(k)){ e.preventDefault(); nextDir={x:1,y:0}; start(); }
+    else if(k===' '||k==='spacebar'){ e.preventDefault(); togglePause(); }
+  });
+
+  reset();
+  draw();
+  </script>
+</body>
+</html>
